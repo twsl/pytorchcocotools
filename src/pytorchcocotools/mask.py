@@ -90,8 +90,8 @@ def frPyObjects(  # noqa: N802
 
 def encode(
     bimask: Annotated[tv.Mask, "H W N"] | Annotated[tv.Mask, "N H W"] | Annotated[tv.Mask, "H W"],
-    channel_last: bool = True,
     *,
+    channel_last: bool = True,
     device: TorchDevice | None = None,
     requires_grad: bool = False,
 ) -> RleObjs:

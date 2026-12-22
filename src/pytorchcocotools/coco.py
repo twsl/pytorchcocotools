@@ -13,6 +13,7 @@ from typing import Annotated, Any, cast
 from matplotlib.collections import PatchCollection
 from matplotlib.patches import Polygon
 import matplotlib.pyplot as plt
+from numpy import ndarray
 import torch
 from torch import Tensor
 from torchvision import tv_tensors as tv
@@ -356,6 +357,17 @@ class COCO:
                 )
             ]
         return ann
+
+    def loadNumpyAnnotations(self, data: ndarray) -> list[ResultAnnotation]:  # noqa: N802
+        """Convert a NumPy result Tensor using the public NumPy-compatible method name.
+
+        Args:
+            data: Tensor with shape ``[N, 7]`` containing COCO result rows.
+
+        Returns:
+            Converted result annotations.
+        """
+        return self.loadPyTorchAnnotations(torch.from_numpy(data))
 
     def loadRes(self, resFile: str | Tensor | list[ResultAnnotation | CocoAnnotationDetection]) -> COCO:  # noqa: N802, N803
         """Load result file and return a result api object.
