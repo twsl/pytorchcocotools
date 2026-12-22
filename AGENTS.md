@@ -178,6 +178,18 @@ Do not configure a Python environment, it is already set up.
   - **E2E**: full pipeline from raw input → evaluation result; run against a known small data subsets
 - Tests against real domain data are preferred over hand-crafted stubs when the logic is non-trivial
 
+### Cross-Device and Test Execution
+
+- Preserve float64 on CPU/CUDA. Use float32 only where the active device, such as MPS, lacks required float64 support; prefer dtype capability checks over MPS-specific branches.
+- Review dtype creation, tensor transfers, fixtures, and upstream parity whenever device-sensitive code changes.
+- Run targeted tests with direct `uv run pytest <file-or-node-id>` commands. If stale discovery reports missing test nodes, rerun the direct pytest file or node path instead of changing code for the stale selector.
+
+### Performance and Validation
+
+- For performance work, establish baseline first. Optimize one bottleneck at a time, rerun parity and focused benchmark coverage, and compare same workloads across CPU/MPS and existing reference implementations.
+- Record median benchmark results after the final implementation, including environment and device details needed to interpret comparisons.
+- Before completion, run targeted pytest, `ruff check`, `ruff format --check`, `ty check`, and relevant broader tests for touched behavior.
+
 ## Git Commit Style
 
 - Conventional commits: `<type>(<scope>): <summary>` — scope optional
