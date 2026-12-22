@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import torch
 from pytorchcocotools.coco import COCO as COCOpt  # noqa: N811
 from pytorchcocotools.cocoeval import COCOeval as COCOevalpt  # noqa: N811
 from pytorchcocotools.internal.entities import IoUType
+from pytorchcocotools.utils.generation import generate_mock_data
 
 type E2EFiles = tuple[IoUType, Path, Path]
 
@@ -40,6 +42,23 @@ def _run_hotcoco(hotcoco: Any, iou_type: IoUType, gt_path: Path, dt_path: Path) 
     return np.asarray(coco_eval.stats)
 
 
+def _run_pt_100(iou_type: IoUType, gt_path: Path, dt_path: Path, device: str) -> torch.Tensor:
+    stats: torch.Tensor | None = None
+    torch._dynamo.reset()
+    for _ in range(100):
+        if device == "cuda":
+            torch.cuda.synchronize(device)
+        elif device == "mps":
+            torch.mps.synchronize()
+        stats = _run_pt(iou_type, gt_path, dt_path, device)
+        if device == "cuda":
+            torch.cuda.synchronize(device)
+        elif device == "mps":
+            torch.mps.synchronize()
+    assert stats is not None
+    return stats
+
+
 @pytest.fixture(scope="session")
 def e2e_reference(e2e_files: E2EFiles) -> np.ndarray:
     return _run_np(*e2e_files)
@@ -64,3 +83,36 @@ def test_e2e_hotcoco(benchmark: BenchmarkFixture, e2e_files: E2EFiles, e2e_refer
     hotcoco = pytest.importorskip("hotcoco", reason="hotcoco is an optional reference dependency")
     stats = benchmark.pedantic(_run_hotcoco, args=(hotcoco, *e2e_files), rounds=3, iterations=1, warmup_rounds=1)
     np.testing.assert_allclose(stats, e2e_reference, rtol=0, atol=1e-12)
+
+
+@pytest.mark.compile_stress
+@pytest.mark.benchmark(group="e2eCompileStress", warmup=True)
+def test_e2e_pt_compile_stress_100(
+    benchmark: BenchmarkFixture,
+    tmp_path: Path,
+    device: str,
+) -> None:
+    """Run a small synthetic COCOeval pipeline 100 times in each benchmark batch."""
+    dataset, detections = generate_mock_data(
+        "bbox",
+        seed=42,
+        num_images=10,
+        num_categories=3,
+        annotations_per_image=(5, 5),
+        unmatched_detections_per_image=(10, 10),
+    )
+    gt_path = tmp_path / "stress_gt.json"
+    dt_path = tmp_path / "stress_dt.json"
+    gt_path.write_text(json.dumps(dataset))
+    dt_path.write_text(json.dumps(detections))
+
+    stats = benchmark.pedantic(
+        _run_pt_100,
+        args=("bbox", gt_path, dt_path, device),
+        rounds=3,
+        iterations=1,
+        warmup_rounds=1,
+    )
+
+    assert stats.shape == (12,)
+    assert stats.device.type == device

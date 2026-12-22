@@ -40,6 +40,15 @@ pytest tests/profiling/ -m line_profiling -v -s
 
 Note: Use `-s` to see the profiler output tables printed to stdout.
 
+### Run Compile Stress Tests
+
+```bash
+pytest tests/profiling/test_compile_stress.py --benchmark-only -v
+pytest tests/e2e/test_e2e.py -m compile_stress --benchmark-only -v
+```
+
+Compile stress tests execute public mask methods 100 times per benchmark batch. Each run reports first-call cold time, warm median, p95/p99, and 100-call total; eager and compiled variants expose compilation amortization and break-even estimates.
+
 ### Run Specific Test Group
 
 ```bash
