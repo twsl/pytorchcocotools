@@ -60,6 +60,7 @@ class COCO:
         self.catToImgs: defaultdict[int, list[int]] = defaultdict(list[int])
         self.dataset = CocoDetectionDataset()
         self.logger = get_logger(self.__class__.__name__) if enable_logging else logging.getLogger(__name__)
+        self._enable_logging = enable_logging
         self.device = device
         self.requires_grad = requires_grad if requires_grad is not None else False
         if annotation_file is not None:
@@ -351,8 +352,8 @@ class COCO:
             ann += [
                 ResultAnnotation(
                     image_id=int(data[i, 0]),
-                    bbox=[data[i, 1], data[i, 2], data[i, 3], data[i, 4]],
-                    score=data[i, 5],
+                    bbox=[float(data[i, 1]), float(data[i, 2]), float(data[i, 3]), float(data[i, 4])],
+                    score=float(data[i, 5]),
                     category_id=int(data[i, 6]),
                 )
             ]
@@ -378,15 +379,17 @@ class COCO:
         Returns:
             The result api object.
         """
-        res = COCO(device=self.device, requires_grad=self.requires_grad)
+        res = COCO(device=self.device, requires_grad=self.requires_grad, enable_logging=self._enable_logging)
         res.dataset.info = copy.deepcopy(self.dataset.info)
         res.dataset.images = list(self.dataset.images)
 
         self.logger.info("Loading and preparing results...")
         tic = time.time()
-        if isinstance(resFile, str):
+        anns_from_file = isinstance(resFile, str)
+        if anns_from_file:
             with Path(resFile).open("r") as file:
                 anns = json.load(file)
+                assert isinstance(anns, list), "results in not an array of objects"  # noqa: S101 # nosec
                 anns = [CocoDetectionDataset._get_annotation(ann) for ann in anns]
         elif isinstance(resFile, torch.Tensor):
             self.logger.warning("Converting torch.Tensor to list of ResultAnnotation")
@@ -397,14 +400,17 @@ class COCO:
         assert isinstance(anns, list), "results in not an array of objects"  # noqa: S101 # nosec
 
         anns_img_ids = [ann.image_id for ann in anns]
-        assert set(anns_img_ids) == (  # noqa: S101 # nosec
-            set(anns_img_ids) & set(self.getImgIds())
-        ), "Results do not correspond to current coco set"
+        assert set(anns_img_ids).issubset(self.imgs), (  # noqa: S101 # nosec
+            "Results do not correspond to current coco set"
+        )
 
         new_anns = []
         for id, ann in enumerate(anns):
             if "keypoints" in ann:
-                new_ann = CocoAnnotationKeypointDetection(**vars(ann))
+                new_ann = cast(
+                    CocoAnnotationKeypointDetection,
+                    ann if anns_from_file else CocoAnnotationKeypointDetection(**vars(ann)),
+                )
                 s = ann["keypoints"]
                 x = s[::3]
                 y = s[1::3]
@@ -414,7 +420,10 @@ class COCO:
                 new_ann.bbox = [x0, y0, x1 - x0, y1 - y0]
                 new_anns.append(new_ann)
             elif "bbox" in ann and ann["bbox"] != []:
-                new_ann = CocoAnnotationObjectDetection(**vars(ann))
+                new_ann = cast(
+                    CocoAnnotationObjectDetection,
+                    ann if anns_from_file else CocoAnnotationObjectDetection(**vars(ann)),
+                )
                 bb = ann.bbox
                 x1, x2, y1, y2 = [bb[0], bb[0] + bb[2], bb[1], bb[1] + bb[3]]
                 new_ann.segmentation = ann.get("segmentation", [[x1, y1, x1, y2, x2, y2, x2, y1]])
@@ -423,7 +432,10 @@ class COCO:
                 new_ann.iscrowd = False
                 new_anns.append(new_ann)
             elif "segmentation" in ann:
-                new_ann = CocoAnnotationObjectDetection(**vars(ann))
+                new_ann = cast(
+                    CocoAnnotationObjectDetection,
+                    ann if anns_from_file else CocoAnnotationObjectDetection(**vars(ann)),
+                )
                 # now only support compressed RLE format as segmentation results
                 segmentation = cast(CocoAnnotationObjectDetection, ann).segmentation
                 new_ann.area = float(mask.area(cast(RleObjs, segmentation))[0])
