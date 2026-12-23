@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import field
+from dataclasses import dataclass, field
 from datetime import datetime
 
 import torch
 from torch import Tensor
 
 from pytorchcocotools.internal.entities import IoUType, Range, RangeLabels, Ranges
-from pytorchcocotools.utils.dataclass import dataclass_dict
+from pytorchcocotools.utils.dataclass import TensorDictEntity
 
 
 def _linspace(start: float, stop: float, num: int) -> Tensor:
@@ -18,7 +18,7 @@ def _linspace(start: float, stop: float, num: int) -> Tensor:
     return values
 
 
-class Params:
+class Params(TensorDictEntity):
     """Params for coco evaluation api."""
 
     imgIds: list[int]  # noqa: N815
@@ -83,8 +83,8 @@ class Params:
         )
 
 
-@dataclass_dict
-class EvalImgResult(dict):
+@dataclass(order=True)
+class EvalImgResult(TensorDictEntity):
     image_id: int = -1
     category_id: int = -1
     aRng: Range = field(default=(0, 0))  # noqa: N815
@@ -98,20 +98,20 @@ class EvalImgResult(dict):
     dtIgnore: torch.Tensor = field(default=torch.zeros(0))  # noqa: N815
 
 
-@dataclass_dict
-class EvalResult(dict):
+@dataclass(order=True)
+class EvalResult(TensorDictEntity):
     """Accumulated evaluation results."""
 
     params: Params = field(default_factory=Params)
-    counts: torch.Tensor = field(default=torch.zeros(0))
+    counts: list[int] = field(default_factory=list)
     date: datetime = datetime.now()
     precision: torch.Tensor = field(default=torch.zeros(0))
     recall: torch.Tensor = field(default=torch.zeros(0))
     scores: torch.Tensor = field(default=torch.zeros(0))
 
 
-@dataclass_dict
-class EvalState:
+@dataclass(order=True)
+class EvalState(TensorDictEntity):
     """Flat, batched result of :meth:`COCOeval.evaluate` for all (image, category) pairs.
 
     Pairs are ordered by descending detection count; detections and ground truths are stored flat and
