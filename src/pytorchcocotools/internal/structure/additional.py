@@ -1,13 +1,12 @@
-from dataclasses import field
-from typing import Self
+from dataclasses import dataclass, field
+from typing import Self, cast
 
 from pytorchcocotools.internal.structure.base import BaseCocoEntity
 from pytorchcocotools.internal.structure.categories import CocoCategoriesObjectDetection
 from pytorchcocotools.internal.structure.rle import CocoRLE
-from pytorchcocotools.utils.dataclass import dataclass_dict
 
 
-@dataclass_dict
+@dataclass(order=True)
 class ResultAnnotation(BaseCocoEntity):
     image_id: int = -1
     bbox: list[float] = field(default_factory=list[float])  # [x,y,width,height]
@@ -17,15 +16,15 @@ class ResultAnnotation(BaseCocoEntity):
     @classmethod
     def from_dict(cls, data: dict) -> Self:
         instance = cls(
-            image_id=data.get("image_id"),
-            bbox=data.get("bbox", []),
+            image_id=int(data.get("image_id", -1)),
+            bbox=cast(list[float], data.get("bbox", [])),
             score=data.get("score"),
-            category_id=data.get("category_id"),
+            category_id=int(data.get("category_id", -1)),
         )
         return instance
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoSegmentInfo(BaseCocoEntity):
     id: int = -1
     category_id: int = -1
@@ -36,16 +35,16 @@ class CocoSegmentInfo(BaseCocoEntity):
     @classmethod
     def from_dict(cls, data: dict) -> Self:
         instance = cls(
-            id=data.get("id"),
-            category_id=data.get("category_id"),
-            area=data.get("area"),
-            bbox=data.get("bbox", []),
+            id=int(data.get("id", -1)),
+            category_id=int(data.get("category_id", -1)),
+            area=float(data.get("area", 0.0)),
+            bbox=cast(list[float], data.get("bbox", [])),
             iscrowd=bool(data.get("iscrowd")),
         )
         return instance
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoAnnotationPanopticSegmentation(BaseCocoEntity):
     image_id: int = -1
     file_name: str = ""
@@ -54,14 +53,14 @@ class CocoAnnotationPanopticSegmentation(BaseCocoEntity):
     @classmethod
     def from_dict(cls, data: dict) -> Self:
         instance = cls(
-            image_id=data.get("image_id"),
-            file_name=data.get("file_name"),
+            image_id=int(data.get("image_id", -1)),
+            file_name=str(data.get("file_name", "")),
             segments_info=[CocoSegmentInfo.from_dict(seg) for seg in data.get("segments_info", [])],
         )
         return instance
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoAnnotationImageCaptioning(BaseCocoEntity):
     id: int = -1
     image_id: int = -1
@@ -70,14 +69,14 @@ class CocoAnnotationImageCaptioning(BaseCocoEntity):
     @classmethod
     def from_dict(cls, data: dict) -> Self:
         instance = cls(
-            id=data.get("id"),
-            image_id=data.get("image_id"),
-            caption=data.get("caption"),
+            id=int(data.get("id", -1)),
+            image_id=int(data.get("image_id", -1)),
+            caption=str(data.get("caption", "")),
         )
         return instance
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoAnnotationDensePose(BaseCocoEntity):
     id: int = -1
     image_id: int = -1
@@ -95,23 +94,23 @@ class CocoAnnotationDensePose(BaseCocoEntity):
     @classmethod
     def from_dict(cls, data: dict) -> Self:
         instance = cls(
-            id=data.get("id"),
-            image_id=data.get("image_id"),
-            category_id=data.get("category_id"),
+            id=int(data.get("id", -1)),
+            image_id=int(data.get("image_id", -1)),
+            category_id=int(data.get("category_id", -1)),
             is_crowd=bool(data.get("is_crowd")),
-            area=data.get("area"),
-            bbox=data.get("bbox", []),
-            dp_I=data.get("dp_I", []),
-            dp_U=data.get("dp_U", []),
-            dp_V=data.get("dp_V", []),
-            dp_x=data.get("dp_x", []),
-            dp_y=data.get("dp_y", []),
+            area=float(data.get("area", 0.0)),
+            bbox=cast(list[float], data.get("bbox", [])),
+            dp_I=cast(list[float], data.get("dp_I", [])),
+            dp_U=cast(list[float], data.get("dp_U", [])),
+            dp_V=cast(list[float], data.get("dp_V", [])),
+            dp_x=cast(list[float], data.get("dp_x", [])),
+            dp_y=cast(list[float], data.get("dp_y", [])),
             dp_masks=[CocoRLE.from_dict(mask) for mask in data.get("dp_masks", [])],
         )
         return instance
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoCategoriesPanopticSegmentation(CocoCategoriesObjectDetection):
     isthing: bool | None = None  # noqa: N815
     color: list[int] = field(default_factory=list[int])  # [R,G,B]
@@ -119,10 +118,10 @@ class CocoCategoriesPanopticSegmentation(CocoCategoriesObjectDetection):
     @classmethod
     def from_dict(cls, data: dict) -> Self:
         instance = cls(
-            id=data.get("id"),
-            name=data.get("name"),
-            supercategory=data.get("supercategory"),
+            id=int(data.get("id", -1)),
+            name=str(data.get("name", "")),
+            supercategory=str(data.get("supercategory", "")),
             isthing=bool(data.get("isthing")),
-            color=data.get("color", []),
+            color=cast(list[int], data.get("color", [])),
         )
         return instance

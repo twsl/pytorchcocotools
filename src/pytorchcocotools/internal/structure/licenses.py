@@ -1,10 +1,10 @@
+from dataclasses import dataclass
 from typing import Self
 
 from pytorchcocotools.internal.structure.base import BaseCocoEntity
-from pytorchcocotools.utils.dataclass import dataclass_dict
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoLicense(BaseCocoEntity):
     id: int = -1
     name: str = ""
@@ -12,5 +12,9 @@ class CocoLicense(BaseCocoEntity):
 
     @classmethod
     def from_dict(cls, data: dict) -> Self:
-        instance = cls(id=data.get("id"), name=data.get("name"), url=data.get("url"))
+        instance = cls(
+            id=int(data.get("id", -1)),
+            name=str(data.get("name", "")),
+            url=str(data.get("url", "")),
+        )
         return instance

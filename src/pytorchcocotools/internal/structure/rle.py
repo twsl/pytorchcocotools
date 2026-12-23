@@ -1,12 +1,11 @@
-from dataclasses import field
+from dataclasses import dataclass, field
 from typing import Self, cast
 
 from pytorchcocotools.internal.entities import Poly
 from pytorchcocotools.internal.structure.base import BaseCocoEntity
-from pytorchcocotools.utils.dataclass import dataclass_dict
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoRLE(BaseCocoEntity):
     counts: list[int] = field(default_factory=list[int])
     size: tuple[int, int] = field(default_factory=lambda: cast(tuple[int, int], ()))

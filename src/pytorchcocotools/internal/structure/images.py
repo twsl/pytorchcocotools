@@ -1,11 +1,11 @@
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Self
+from typing import Self, cast
 
 from pytorchcocotools.internal.structure.base import BaseCocoEntity
-from pytorchcocotools.utils.dataclass import dataclass_dict
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoImage(BaseCocoEntity):
     id: int = -1
     width: int = 0
@@ -19,14 +19,14 @@ class CocoImage(BaseCocoEntity):
     @classmethod
     def from_dict(cls, data: dict) -> Self:
         instance = cls(
-            id=data.get("id"),
-            width=data.get("width", 0),
-            height=data.get("height", 0),
-            file_name=data.get("file_name"),
-            license=data.get("license"),
-            date_captured=data.get("date_captured"),
-            flickr_url=data.get("flickr_url"),
-            coco_url=data.get("coco_url"),
+            id=int(data.get("id", -1)),
+            width=int(data.get("width", 0)),
+            height=int(data.get("height", 0)),
+            file_name=str(data.get("file_name", "")),
+            license=int(data.get("license", -1)),
+            date_captured=str(data.get("date_captured", "")),
+            flickr_url=str(data.get("flickr_url", "")),
+            coco_url=str(data.get("coco_url", "")),
         )
         return instance
 

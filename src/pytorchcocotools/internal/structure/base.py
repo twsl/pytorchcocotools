@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from pytorchcocotools.utils.dataclass import dataclass_dict
+from pytorchcocotools.utils.dataclass import TensorDictEntity
 
 
-@dataclass_dict
-class BaseCocoEntity(dict):
+class BaseCocoEntity(TensorDictEntity):
     pass

@@ -1,5 +1,5 @@
-from dataclasses import field
-from typing import Self
+from dataclasses import dataclass, field
+from typing import Any, Self
 
 from pytorchcocotools.internal.structure.additional import (
     CocoAnnotationImageCaptioning,
@@ -20,11 +20,10 @@ from pytorchcocotools.internal.structure.categories import (
 from pytorchcocotools.internal.structure.images import CocoImage
 from pytorchcocotools.internal.structure.info import CocoInfo
 from pytorchcocotools.internal.structure.licenses import CocoLicense
-from pytorchcocotools.utils.dataclass import dataclass_dict
 
 
 # https://cocodataset.org/#format-data
-@dataclass_dict
+@dataclass(order=False)
 class CocoDetectionDataset(BaseCocoEntity):
     info: CocoInfo = field(default_factory=CocoInfo)
     licenses: list[CocoLicense] = field(default_factory=list[CocoLicense])
@@ -56,13 +55,13 @@ class CocoDetectionDataset(BaseCocoEntity):
         return instance
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoCaptionDataset(CocoDetectionDataset):
-    annotations: list[CocoAnnotationImageCaptioning] = field(default_factory=list[CocoAnnotationImageCaptioning])
+    annotations: list[CocoAnnotationImageCaptioning] = field(default_factory=list[CocoAnnotationImageCaptioning])  # ty: ignore[incompatible-attribute-override]
     categories: list[CocoCategoriesObjectDetection] = field(default_factory=list[CocoCategoriesObjectDetection])
 
     @classmethod
-    def _get_annotation(cls, annotation: dict) -> CocoAnnotationImageCaptioning:  # ty: ignore[invalid-method-override]
+    def _get_annotation(cls, annotation: dict) -> CocoAnnotationImageCaptioning:  # ty: ignore[incompatible-method-override]
         return CocoAnnotationImageCaptioning.from_dict(annotation)
 
     @classmethod
@@ -70,17 +69,17 @@ class CocoCaptionDataset(CocoDetectionDataset):
         return CocoCategoriesObjectDetection.from_dict(category)
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoPanopticDataset(CocoDetectionDataset):
-    annotations: list[CocoAnnotationPanopticSegmentation] = field(
+    annotations: list[CocoAnnotationPanopticSegmentation] = field(  # ty: ignore[incompatible-attribute-override]
         default_factory=list[CocoAnnotationPanopticSegmentation]
     )
-    categories: list[CocoCategoriesPanopticSegmentation] = field(
+    categories: list[CocoCategoriesPanopticSegmentation] = field(  # ty: ignore[incompatible-attribute-override]
         default_factory=list[CocoCategoriesPanopticSegmentation]
     )
 
     @classmethod
-    def _get_annotation(cls, annotation: dict) -> CocoAnnotationPanopticSegmentation:  # ty: ignore[invalid-method-override]
+    def _get_annotation(cls, annotation: dict) -> CocoAnnotationPanopticSegmentation:  # ty: ignore[incompatible-method-override]
         return CocoAnnotationPanopticSegmentation.from_dict(annotation)
 
     @classmethod

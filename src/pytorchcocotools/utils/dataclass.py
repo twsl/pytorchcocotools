@@ -1,22 +1,39 @@
-from dataclasses import dataclass
-from typing import TypeVar
+from collections.abc import Sequence
+from typing import Any, Self
 
-_T = TypeVar("_T")
+from tensordict import TensorDict
+from torch import Tensor
 
 
-def dataclass_dict(cls=None) -> type[_T]:
-    cls = dataclass(cls, order=True)
-    cls.__len__ = lambda self: len(self.__dict__)
-    cls.__iter__ = lambda self: iter(self.__dict__)
-    cls.__getitem__ = lambda self, key: self.__dict__[key]
-    cls.__setitem__ = lambda self, key, value: self.__dict__.update({key: value})
-    cls.__delitem__ = lambda self, key: self.__dict__.pop(key, None)
-    cls.__contains__ = lambda self, key: key in self.__dict__
-    cls.keys = lambda self: self.__dict__.keys()
-    cls.values = lambda self: self.__dict__.values()
-    cls.items = lambda self: self.__dict__.items()
-    cls.get = lambda self, key, default=None: self.__dict__.get(key, default)
-    cls.pop = lambda self, key, default=None: self.__dict__.pop(key, default)
-    cls.clear = lambda self: self.__dict__.clear()
-    cls.update = lambda self, *args, **kwargs: self.__dict__.update(*args, **kwargs)
-    return cls
+class TensorDictEntity(dict[str, Any]):
+    """Dataclass base with dictionary-style access and TensorDict conversion."""
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
+        obj = super().__new__(cls)
+        object.__setattr__(obj, "__dict__", obj)
+        return obj
+
+    def to_tensordict(
+        self,
+        batch_size: Sequence[int] | int | None = None,
+        device: Any = None,
+    ) -> TensorDict:
+        """Export tensor fields to TensorDict; Python and nested payloads remain unchanged."""
+        tensor_fields = {key: value for key, value in self.items() if isinstance(value, Tensor)}
+        kwargs: dict[str, Any] = {}
+        if batch_size is not None:
+            kwargs["batch_size"] = batch_size
+        if device is not None:
+            kwargs["device"] = device
+        return TensorDict(tensor_fields, **kwargs)
+
+    @classmethod
+    def from_tensordict(cls, tensor_dict: TensorDict) -> Self:
+        """Create an entity from TensorDict leaves, preserving undeclared keys."""
+        values = tensor_dict.to_dict(retain_none=True)
+        field_names = getattr(cls, "__dataclass_fields__", ())
+        known = {key: value for key, value in values.items() if key in field_names}
+        extra = {key: value for key, value in values.items() if key not in field_names}
+        instance = cls(**known)
+        instance.update(extra)
+        return instance

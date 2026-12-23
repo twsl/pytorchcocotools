@@ -1,11 +1,11 @@
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Self
 
 from pytorchcocotools.internal.structure.base import BaseCocoEntity
-from pytorchcocotools.utils.dataclass import dataclass_dict
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoInfo(BaseCocoEntity):
     year: int = datetime.now().year
     version: str = "0.1.0"
@@ -17,12 +17,12 @@ class CocoInfo(BaseCocoEntity):
     @classmethod
     def from_dict(cls, data: dict) -> Self:
         instance = cls(
-            year=data.get("year"),
-            version=data.get("version"),
-            description=data.get("description"),
-            contributor=data.get("contributor"),
-            url=data.get("url"),
-            date_created=data.get("date_created"),
+            year=int(data.get("year", datetime.now().year)),
+            version=str(data.get("version", "0.1.0")),
+            description=str(data.get("description", "")),
+            contributor=str(data.get("contributor", "")),
+            url=str(data.get("url", "")),
+            date_created=str(data.get("date_created", "")),
         )
         return instance
 

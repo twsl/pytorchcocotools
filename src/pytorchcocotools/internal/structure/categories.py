@@ -1,11 +1,10 @@
-from dataclasses import field
-from typing import Self
+from dataclasses import dataclass, field
+from typing import Self, cast
 
 from pytorchcocotools.internal.structure.base import BaseCocoEntity
-from pytorchcocotools.utils.dataclass import dataclass_dict
 
 
-@dataclass_dict
+@dataclass(order=False)
 class CocoCategoriesObjectDetection(BaseCocoEntity):
     id: int = -1
     name: str = ""
@@ -13,11 +12,15 @@ class CocoCategoriesObjectDetection(BaseCocoEntity):
 
     @classmethod
     def from_dict(cls, data: dict) -> Self:
-        instance = cls(id=data.get("id"), name=data.get("name"), supercategory=data.get("supercategory"))
+        instance = cls(
+            id=int(data.get("id", -1)),
+            name=str(data.get("name", "")),
+            supercategory=str(data.get("supercategory", "")),
+        )
         return instance
 
 
-@dataclass_dict
+@dataclass(order=True)
 class CocoCategoriesKeypointDetection(CocoCategoriesObjectDetection):
     keypoints: list[str] = field(default_factory=list[str])
     skeleton: list[list[int]] = field(default_factory=list[list[int]])
@@ -25,11 +28,11 @@ class CocoCategoriesKeypointDetection(CocoCategoriesObjectDetection):
     @classmethod
     def from_dict(cls, data: dict) -> Self:
         instance = cls(
-            id=data.get("id"),
-            name=data.get("name"),
-            supercategory=data.get("supercategory"),
-            keypoints=data.get("keypoints", []),
-            skeleton=data.get("skeleton", []),
+            id=int(data.get("id", -1)),
+            name=str(data.get("name", "")),
+            supercategory=str(data.get("supercategory", "")),
+            keypoints=cast(list[str], data.get("keypoints", [])),
+            skeleton=cast(list[list[int]], data.get("skeleton", [])),
         )
         return instance
 
