@@ -45,6 +45,64 @@ class COCOeval:
     logger: Logger
 
     @staticmethod
+    @torch.compile(fullgraph=True, dynamic=True)
+    def _first_reaching_core(rec_thrs: Tensor, npig: Tensor) -> Tensor:
+        npig_f = npig.to(rec_thrs.dtype)[..., None]
+        t0 = torch.ceil(rec_thrs * npig_f)
+        tau = torch.where((t0 - 1) / npig_f >= rec_thrs, t0 - 1, torch.where(t0 / npig_f >= rec_thrs, t0, t0 + 1))
+        return tau.clamp(min=0).long()
+
+    @staticmethod
+    def _rle_iou_covered(
+        run_keys: Tensor,
+        dt_starts: Tensor,
+        dt_counts: Tensor,
+        dt_cov: Tensor,
+        dt_fg: Tensor,
+        owner_key: Tensor,
+        q_e: Tensor,
+        q_s: Tensor,
+    ) -> Tensor:
+        k_e = torch.searchsorted(run_keys, owner_key + q_e, right=True) - 1
+        partial_e = torch.minimum(q_e - dt_starts[k_e], dt_counts[k_e])
+        cov_e = dt_cov[k_e] + torch.where(dt_fg[k_e], partial_e, 0)
+        k_s = torch.searchsorted(run_keys, owner_key + q_s, right=True) - 1
+        partial_s = torch.minimum(q_s - dt_starts[k_s], dt_counts[k_s])
+        cov_s = dt_cov[k_s] + torch.where(dt_fg[k_s], partial_s, 0)
+        return cov_e - cov_s
+
+    @staticmethod
+    def _greedy_match_step(
+        iou_row: Tensor,
+        index: Tensor,
+        matched_slice: Tensor,
+        ni: Tensor,
+        thr: Tensor,
+        pos_slice: Tensor,
+        has_ni: Tensor,
+        best: Tensor,
+        choice: Tensor,
+    ) -> Tensor:
+        cand = (iou_row >= thr) & ~matched_slice
+        has_ni.zero_()
+        has_ni.scatter_reduce_(2, index, (cand & ni).to(torch.int8), reduce="amax")
+        ni_required = has_ni.gather(2, index) > 0
+        sel = cand & ((ni & ni_required) | (~ni & ~ni_required))
+        score = torch.where(sel, iou_row, -torch.inf)
+        best.fill_(-torch.inf)
+        best.scatter_reduce_(2, index, score, reduce="amax")
+        if iou_row.dtype == torch.float32:
+            iou_key = iou_row.contiguous().view(torch.int32).to(torch.int64)
+            best_key = best.gather(2, index).contiguous().view(torch.int32).to(torch.int64)
+        else:
+            iou_key = iou_row.contiguous().view(torch.int64)
+            best_key = best.gather(2, index).contiguous().view(torch.int64)
+        last = torch.where(sel & (iou_key == best_key), pos_slice, -1)
+        choice.fill_(-1)
+        choice.scatter_reduce_(2, index, last, reduce="amax")
+        return choice
+
+    @staticmethod
     def _pair_entries(gt_pair: Tensor, pair_num_dt: Tensor, pair_dt_offset: Tensor) -> tuple[Tensor, Tensor, Tensor]:
         """Enumerate every (detection rank, ground truth) combination inside the same pair.
 
@@ -63,6 +121,16 @@ class COCOeval:
         return entry_d, entry_gt, entry_dt
 
     @staticmethod
+    @torch.compile(fullgraph=True, dynamic=True)
+    def _bbox_iou_core(dt: Tensor, gt: Tensor, crowd: Tensor) -> Tensor:
+        w = torch.minimum(dt[:, 2] + dt[:, 0], gt[:, 2] + gt[:, 0]) - torch.maximum(dt[:, 0], gt[:, 0])
+        h = torch.minimum(dt[:, 3] + dt[:, 1], gt[:, 3] + gt[:, 1]) - torch.maximum(dt[:, 1], gt[:, 1])
+        inter = w * h
+        dt_area = dt[:, 2] * dt[:, 3]
+        union = torch.where(crowd, dt_area, dt_area + gt[:, 2] * gt[:, 3] - inter)
+        return torch.where((w > 0) & (h > 0), inter / union, torch.zeros_like(inter))
+
+    @staticmethod
     def _bbox_iou(dt: Tensor, gt: Tensor, crowd: Tensor) -> Tensor:
         """Element-wise IoU of XYWH boxes, matching ``bbIou`` of pycocotools.
 
@@ -74,12 +142,25 @@ class COCOeval:
         Returns:
             The IoU per entry.
         """
-        w = torch.minimum(dt[:, 2] + dt[:, 0], gt[:, 2] + gt[:, 0]) - torch.maximum(dt[:, 0], gt[:, 0])
-        h = torch.minimum(dt[:, 3] + dt[:, 1], gt[:, 3] + gt[:, 1]) - torch.maximum(dt[:, 1], gt[:, 1])
-        inter = w * h
-        dt_area = dt[:, 2] * dt[:, 3]
-        union = torch.where(crowd, dt_area, dt_area + gt[:, 2] * gt[:, 3] - inter)
-        return torch.where((w > 0) & (h > 0), inter / union, torch.zeros_like(inter))
+        return COCOeval._bbox_iou_core(dt, gt, crowd)
+
+    @staticmethod
+    @torch.compile(fullgraph=True, dynamic=True)
+    def _oks_core(dt_kpts: Tensor, gt_kpts: Tensor, gt_box: Tensor, gt_area: Tensor, sigmas: Tensor) -> Tensor:
+        xd, yd = dt_kpts[:, 0::3], dt_kpts[:, 1::3]
+        xg, yg, vg = gt_kpts[:, 0::3], gt_kpts[:, 1::3], gt_kpts[:, 2::3]
+        visible = vg > 0
+        has_visible = visible.sum(1, keepdim=True) > 0
+        x0 = (gt_box[:, 0] - gt_box[:, 2])[:, None]
+        x1 = (gt_box[:, 0] + gt_box[:, 2] * 2)[:, None]
+        y0 = (gt_box[:, 1] - gt_box[:, 3])[:, None]
+        y1 = (gt_box[:, 1] + gt_box[:, 3] * 2)[:, None]
+        dx = torch.where(has_visible, xd - xg, (x0 - xd).clamp(min=0) + (xd - x1).clamp(min=0))
+        dy = torch.where(has_visible, yd - yg, (y0 - yd).clamp(min=0) + (yd - y1).clamp(min=0))
+        variances = (sigmas * 2) ** 2
+        e = (dx**2 + dy**2) / variances / (gt_area[:, None] + torch.finfo(gt_area.dtype).eps) / 2
+        used = visible | ~has_visible
+        return torch.where(used, torch.exp(-e), 0).sum(1) / used.sum(1)
 
     @staticmethod
     def _oks(dt_kpts: Tensor, gt_kpts: Tensor, gt_box: Tensor, gt_area: Tensor, sigmas: Tensor) -> Tensor:
@@ -95,20 +176,7 @@ class COCOeval:
         Returns:
             The OKS per entry.
         """
-        xd, yd = dt_kpts[:, 0::3], dt_kpts[:, 1::3]
-        xg, yg, vg = gt_kpts[:, 0::3], gt_kpts[:, 1::3], gt_kpts[:, 2::3]
-        visible = vg > 0
-        has_visible = visible.sum(1, keepdim=True) > 0
-        x0 = (gt_box[:, 0] - gt_box[:, 2])[:, None]
-        x1 = (gt_box[:, 0] + gt_box[:, 2] * 2)[:, None]
-        y0 = (gt_box[:, 1] - gt_box[:, 3])[:, None]
-        y1 = (gt_box[:, 1] + gt_box[:, 3] * 2)[:, None]
-        dx = torch.where(has_visible, xd - xg, (x0 - xd).clamp(min=0) + (xd - x1).clamp(min=0))
-        dy = torch.where(has_visible, yd - yg, (y0 - yd).clamp(min=0) + (yd - y1).clamp(min=0))
-        variances = (sigmas * 2) ** 2
-        e = (dx**2 + dy**2) / variances / (gt_area[:, None] + torch.finfo(gt_area.dtype).eps) / 2
-        used = visible | ~has_visible
-        return torch.where(used, torch.exp(-e), 0).sum(1) / used.sum(1)
+        return COCOeval._oks_core(dt_kpts, gt_kpts, gt_box, gt_area, sigmas)
 
     @staticmethod
     def _rle_iou(dt: RaggedRle, gt: RaggedRle, entry_dt: Tensor, entry_gt: Tensor, crowd: Tensor) -> Tensor:
@@ -151,28 +219,54 @@ class COCOeval:
         same_size = (dt.h[entry_dt] == gt.h[entry_gt]) & (dt.w[entry_dt] == gt.w[entry_gt])
         todo = (overlap & same_size).nonzero().squeeze(1)
 
-        big = int((dt.h * dt.w).max()) + 2 if dt.h.numel() else 2
+        big = (dt.h * dt.w).max() + 2 if dt.h.numel() else 2
         run_keys = dt_owner * big + dt_starts
         inter = dt.counts.new_zeros(num_entries)
         runs_per_todo = gt_num_runs[entry_gt[todo]]
         query_end = torch.cumsum(runs_per_todo, 0)
-        start = 0
-        while start < todo.numel():
-            budget = (query_end[start] - runs_per_todo[start] + _MAX_RLE_QUERIES).view(1)
-            stop = max(int(torch.searchsorted(query_end, budget, right=True)), start + 1)
-            chunk = todo[start:stop]
-            reps = runs_per_todo[start:stop]
-            q_entry = torch.repeat_interleave(chunk, reps)
-            q_local = torch.arange(q_entry.numel(), device=device) - segment_offsets(reps).repeat_interleave(reps)
-            q_run = segment_offsets(gt_num_runs)[entry_gt[q_entry]] + q_local
-            owner_key = entry_dt[q_entry] * big
-            covered = torch.zeros_like(q_entry)
-            for q, sign in ((gt_run_e[q_run], 1), (gt_run_s[q_run], -1)):
-                k = torch.searchsorted(run_keys, owner_key + q, right=True) - 1
-                partial = torch.minimum(q - dt_starts[k], dt.counts[k])
-                covered += sign * (dt_cov[k] + torch.where(dt_fg[k], partial, 0))
-            inter.index_add_(0, q_entry, covered)
-            start = stop
+        if todo.numel() > 0:
+            if int(query_end[-1]) <= _MAX_RLE_QUERIES:
+                reps = runs_per_todo
+                q_entry = torch.repeat_interleave(todo, reps)
+                q_local = torch.arange(q_entry.numel(), device=device) - segment_offsets(reps).repeat_interleave(reps)
+                q_run = segment_offsets(gt_num_runs)[entry_gt[q_entry]] + q_local
+                owner_key = entry_dt[q_entry] * big
+                covered = COCOeval._rle_iou_covered(
+                    run_keys,
+                    dt_starts,
+                    dt.counts,
+                    dt_cov,
+                    dt_fg,
+                    owner_key,
+                    gt_run_e[q_run],
+                    gt_run_s[q_run],
+                )
+                inter.index_add_(0, q_entry, covered)
+            else:
+                start = 0
+                while start < todo.numel():
+                    budget = (query_end[start] - runs_per_todo[start] + _MAX_RLE_QUERIES).view(1)
+                    stop = max(int(torch.searchsorted(query_end, budget, right=True)), start + 1)
+                    chunk = todo[start:stop]
+                    reps = runs_per_todo[start:stop]
+                    q_entry = torch.repeat_interleave(chunk, reps)
+                    q_local = torch.arange(q_entry.numel(), device=device) - segment_offsets(reps).repeat_interleave(
+                        reps
+                    )
+                    q_run = segment_offsets(gt_num_runs)[entry_gt[q_entry]] + q_local
+                    owner_key = entry_dt[q_entry] * big
+                    covered = COCOeval._rle_iou_covered(
+                        run_keys,
+                        dt_starts,
+                        dt.counts,
+                        dt_cov,
+                        dt_fg,
+                        owner_key,
+                        gt_run_e[q_run],
+                        gt_run_s[q_run],
+                    )
+                    inter.index_add_(0, q_entry, covered)
+                    start = stop
 
         fdtype = get_float_dtype(device)
         inter_f = inter.to(fdtype)
@@ -222,6 +316,12 @@ class COCOeval:
         position = torch.arange(num_gt, device=device)
         crowd_or_trash = torch.cat([gt_crowd, gt_crowd.new_ones(1)])
 
+        gt_pair_exp = gt_pair.expand(num_a, num_t, num_gt)
+        max_p = len(pair_num_dt)
+        has_ni_buf = torch.zeros((num_a, num_t, max_p), dtype=torch.int8, device=device)
+        best_buf = torch.full((num_a, num_t, max_p), -torch.inf, dtype=iou.dtype, device=device)
+        choice_buf = torch.full((num_a, num_t, max_p), -1, dtype=torch.long, device=device)
+
         active_pairs = len(pair_num_dt)
         for d in range(max(pair_num_dt, default=0)):
             while active_pairs > 0 and pair_num_dt[active_pairs - 1] <= d:
@@ -229,19 +329,24 @@ class COCOeval:
             p, n = active_pairs, pair_gt_end[active_pairs - 1]
             if n == 0:
                 continue
-            index = gt_pair[:n].expand(num_a, num_t, n)
-            cand = (iou[d, :n] >= thr) & ~matched[:, :, :n]
-            ni = non_ignored[:, :, :n]
-            has_ni = torch.zeros((num_a, num_t, p), dtype=torch.int8, device=device)
-            has_ni.scatter_reduce_(2, index, (cand & ni).to(torch.int8), reduce="amax")
-            sel = cand & (ni == (has_ni.gather(2, index) > 0))
-            score = torch.where(sel, iou[d, :n], -torch.inf)
-            best = torch.full((num_a, num_t, p), -torch.inf, dtype=iou.dtype, device=device)
-            best.scatter_reduce_(2, index, score, reduce="amax")
-            # ties go to the last ground truth, as in the reference loop
-            last = torch.where(sel & (score == best.gather(2, index)), position[:n], -1)
-            choice = torch.full((num_a, num_t, p), -1, dtype=torch.long, device=device)
-            choice.scatter_reduce_(2, index, last, reduce="amax")
+            index = gt_pair_exp[:, :, :n].contiguous()
+            matched_slice = matched[:, :, :n].contiguous()
+            ni = non_ignored[:, :, :n].contiguous()
+            pos_slice = position[:n]
+            has_ni = has_ni_buf[:, :, :p].contiguous()
+            best = best_buf[:, :, :p].contiguous()
+            choice = choice_buf[:, :, :p].contiguous()
+            choice = COCOeval._greedy_match_step(
+                iou[d, :n],
+                index,
+                matched_slice,
+                ni,
+                thr,
+                pos_slice,
+                has_ni,
+                best,
+                choice,
+            )
 
             dt_index = pair_dt_offset[:p] + d
             dt_gt[:, :, dt_index] = choice
@@ -253,10 +358,7 @@ class COCOeval:
     @staticmethod
     def _first_reaching(rec_thrs: Tensor, npig: Tensor) -> Tensor:
         """Smallest integer ``t`` with ``t / npig >= r`` in floating point, per ``npig`` and threshold ``r``."""
-        npig_f = npig.to(rec_thrs.dtype)[..., None]
-        t0 = torch.ceil(rec_thrs * npig_f)
-        tau = torch.where((t0 - 1) / npig_f >= rec_thrs, t0 - 1, torch.where(t0 / npig_f >= rec_thrs, t0, t0 + 1))
-        return tau.clamp(min=0).long()
+        return COCOeval._first_reaching_core(rec_thrs, npig)
 
     @staticmethod
     def _accumulate(
@@ -336,8 +438,13 @@ class COCOeval:
             recall[:, :, :, m] = torch.where(has_gt[:, None, :], rc_last, -1.0).permute(1, 2, 0)
 
             # suffix maximum of precision inside every category segment
-            rank = torch.argsort(torch.argsort(pr, -1), -1)
-            key = (num_cats - 1 - cat) * n + rank
+            if dtype == torch.float32:
+                key = ((num_cats - 1 - cat) << 32) | pr.contiguous().view(torch.int32).to(torch.int64)
+            elif dtype == torch.float64 and num_cats <= 2048:
+                key = (num_cats - 1 - cat).to(dtype) * 2.0 + pr
+            else:
+                rank = torch.argsort(torch.argsort(pr, -1), -1)
+                key = (num_cats - 1 - cat) * n + rank
             _, idx = torch.cummax(key.flip(-1), -1)
             pr_mono = pr.gather(-1, (n - 1 - idx).flip(-1))
 
@@ -345,7 +452,9 @@ class COCOeval:
             big = n + 2
             seq = cat * big + tp.long()
             query = (cat_range[:, None] * big + tau.clamp(max=n + 1))[:, None].expand(num_a, num_t, num_cats, num_r)
-            pos = torch.searchsorted(seq, query.reshape(num_a, num_t, -1)).view(num_a, num_t, num_cats, num_r)
+            pos = torch.searchsorted(seq, query.reshape(num_a, num_t, -1).contiguous()).view(
+                num_a, num_t, num_cats, num_r
+            )
             valid = pos < seg_end[:, None]
             pos_c = pos.clamp(max=n - 1)
             q = torch.where(valid, pr_mono.gather(-1, pos_c.view(num_a, num_t, -1)).view_as(pos), 0.0)
@@ -651,19 +760,33 @@ class COCOeval:
         dt_pair = torch.repeat_interleave(num_pairs_t, pair_num_dt_t)
         dt_offset_t = torch.tensor(pair_dt_offset, dtype=torch.long, device=dev)
 
-        gt_crowd = torch.tensor([bool(g.iscrowd) for g in gts], dtype=torch.bool, device=dev)
+        gt_crowd_values: list[bool] = []
+        gt_ids_values: list[int] = []
+        gt_area_values: list[float] = []
+        gt_ign_values: list[bool] = []
+        for g in gts:
+            gt_crowd_values.append(bool(g.iscrowd))
+            gt_ids_values.append(g.id)
+            gt_area_values.append(g.area)
+            gt_ign_values.append(bool(g.ignore))
+        gt_crowd = torch.tensor(gt_crowd_values, dtype=torch.bool, device=dev)
         entry_d, entry_gt, entry_dt = self._pair_entries(gt_pair, pair_num_dt_t, dt_offset_t)
         iou = torch.full((max(pair_num_dt, default=0), len(gts)), -1.0, dtype=fdtype, device=dev)
         iou[entry_d, entry_gt] = self._pair_ious(gts, dts, entry_gt, entry_dt, gt_crowd[entry_gt])
 
-        gt_ids = torch.tensor([g.id for g in gts], dtype=torch.long, device=dev)
-        gt_area = torch.tensor([g.area for g in gts], dtype=fdtype, device=dev)
-        gt_ign = torch.tensor([bool(g.ignore) for g in gts], dtype=torch.bool, device=dev)
-        dt_ids = torch.tensor([d.id for d in dts], dtype=torch.long, device=dev)
-        dt_scores = torch.tensor(
-            [float(d.score) if d.score is not None else 0.0 for d in dts], dtype=fdtype, device=dev
-        )
-        dt_area = torch.tensor([d.area for d in dts], dtype=fdtype, device=dev)
+        gt_ids = torch.tensor(gt_ids_values, dtype=torch.long, device=dev)
+        gt_area = torch.tensor(gt_area_values, dtype=fdtype, device=dev)
+        gt_ign = torch.tensor(gt_ign_values, dtype=torch.bool, device=dev)
+        dt_ids_values: list[int] = []
+        dt_scores_values: list[float] = []
+        dt_area_values: list[float] = []
+        for d in dts:
+            dt_ids_values.append(d.id)
+            dt_scores_values.append(float(d.score) if d.score is not None else 0.0)
+            dt_area_values.append(d.area)
+        dt_ids = torch.tensor(dt_ids_values, dtype=torch.long, device=dev)
+        dt_scores = torch.tensor(dt_scores_values, dtype=fdtype, device=dev)
+        dt_area = torch.tensor(dt_area_values, dtype=fdtype, device=dev)
         a_rng = torch.tensor(p.areaRng, dtype=fdtype, device=dev).view(-1, 2)
         gt_ignore = gt_ign[None] | (gt_area[None] < a_rng[:, :1]) | (gt_area[None] > a_rng[:, 1:])
         thresholds = torch.tensor([min(t, 1 - 1e-10) for t in p.iouThrs.tolist()], dtype=fdtype, device=dev)

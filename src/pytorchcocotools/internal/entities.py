@@ -1,10 +1,11 @@
+from dataclasses import dataclass
 from typing import Literal, NamedTuple, TypeAlias
 
 import torch
 from torch import Tensor
 from torchvision import tv_tensors as tv
 
-from pytorchcocotools.utils.dataclass import dataclass_dict
+from pytorchcocotools.utils.dataclass import TensorDictEntity
 
 type RangeLabel = Literal["all", "small", "medium", "large"]
 
@@ -40,10 +41,10 @@ class RaggedRle(NamedTuple):
 RLEs: TypeAlias = list[RLE]  # noqa: UP040
 
 
-@dataclass_dict
-class RleObj(dict):
-    size: tuple[int, int]
-    counts: bytes | str
+@dataclass(order=True)
+class RleObj(TensorDictEntity):
+    size: tuple[int, int] | list[int] | Tensor
+    counts: bytes | str | list[int] | Tensor
 
 
 # Called at runtime as a list constructor, e.g. `RleObjs(objs)`; a `type` alias would not be callable.
