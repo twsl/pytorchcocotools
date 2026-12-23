@@ -1,4 +1,7 @@
+from dataclasses import dataclass, field
+
 import pytest
+import torch
 
 from pytorchcocotools.internal.structure.results import (
     CocoDensePoseResult,
@@ -11,6 +14,7 @@ from pytorchcocotools.internal.structure.results import (
     CocoStuffSegmentationResult,
 )
 from pytorchcocotools.internal.structure.rle import CocoRLE
+from pytorchcocotools.utils.dataclass import TensorDictEntity
 
 
 @pytest.mark.parametrize(
@@ -42,8 +46,47 @@ def test_result_entities_support_mapping_mutation() -> None:
     assert detection.score == 0.75
     assert detection["bbox"] == [10.0, 20.0, 30.0, 40.0]
     assert "bbox" in detection
+    assert set(detection) == {"image_id", "category_id", "bbox", "score"}
+    assert list(detection.values()) == [-1, -1, [10.0, 20.0, 30.0, 40.0], 0.75]
+    assert dict(detection)["bbox"] == [10.0, 20.0, 30.0, 40.0]
     assert detection.pop("score") == 0.75
     assert detection.get("score") is None
+
+    detection.update(category_id=9, extra="value")
+    assert detection.category_id == 9
+    assert detection["extra"] == "value"
+
+    del detection["extra"]
+    assert "extra" not in detection
+
+    detection.clear()
+    assert len(detection) == 0
+    assert list(detection) == []
+
+
+def test_tensor_dict_entity_exports_tensor_fields_and_round_trips_extra_keys() -> None:
+    @dataclass(order=True)
+    class TensorEntity(TensorDictEntity):
+        image_id: int = -1
+        scores: torch.Tensor = field(default_factory=lambda: torch.zeros(0))
+
+    entity = TensorEntity(image_id=7, scores=torch.tensor([0.25, 0.75]))
+    entity["metadata"] = "kept"
+
+    tensor_dict = entity.to_tensordict()
+
+    assert tensor_dict["scores"].tolist() == [0.25, 0.75]
+
+    restored = TensorEntity.from_tensordict(tensor_dict)
+    assert restored.image_id == -1
+    assert "metadata" not in restored
+
+    tensor_dict_with_metadata = tensor_dict
+    tensor_dict_with_metadata["metadata"] = "kept"
+    restored = TensorEntity.from_tensordict(tensor_dict_with_metadata)
+    assert restored.image_id == -1
+    assert restored["metadata"] == "kept"
+    assert restored.scores.tolist() == [0.25, 0.75]
 
 
 def test_result_entities_accept_nested_payloads() -> None:
