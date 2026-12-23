@@ -5,7 +5,7 @@ from torchvision import tv_tensors as tv
 from pytorchcocotools.internal.entities import RLE, RLEs, TorchDevice
 
 
-@torch.compile(dynamic=True, mode="reduce-overhead")
+@torch.compile(dynamic=True, fullgraph=True, mode="reduce-overhead")
 def _compute_bboxes(counts: Tensor, heights: Tensor) -> Tensor:
     """Compute XYWH bounding boxes from padded RLE count matrix. Fully compilable kernel.
 

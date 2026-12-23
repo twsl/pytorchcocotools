@@ -1,6 +1,7 @@
 import torch
 
 from pytorchcocotools.internal.entities import RLE, RleObj, RleObjs, RLEs, TorchDevice
+from pytorchcocotools.internal.mask_api._batch import counts_to_strings
 
 
 @torch.inference_mode()
@@ -23,6 +24,14 @@ def rleToString(  # noqa: N802
     Returns:
         Byte string of run length encoded mask.
     """
+    if rle.cnts.numel() == 0:
+        return b""
+    if rle.cnts.numel() > 16:
+        return counts_to_strings(
+            rle.cnts,
+            torch.tensor([rle.cnts.numel()], dtype=torch.long, device=rle.cnts.device),
+        )[0]
+
     s = bytearray()
     cnts_list = rle.cnts.tolist()
 
@@ -63,27 +72,10 @@ def rleToStringBatch(  # noqa: N802
     Returns:
         Byte string of run length encoded mask.
     """
-    results = []
-    for rle in rles:
-        s = bytearray()
-        cnts_list = rle.cnts.tolist()
+    if not rles:
+        return []
 
-        for i, x in enumerate(cnts_list):
-            if i > 2:
-                x -= cnts_list[i - 2]
-            more = True
-            while more:
-                c = x & 0x1F
-                x >>= 5
-                more = x != -1 if bool(c & 0x10) else x != 0
-                if more:
-                    c |= 0x20
-                c += 48
-                s.append(c)
-        results.append(
-            RleObj(
-                size=[rle.h, rle.w],
-                counts=bytes(s),
-            )
-        )
-    return results
+    flat = torch.cat([rle.cnts for rle in rles])
+    lengths = torch.tensor([rle.cnts.numel() for rle in rles], dtype=torch.long, device=flat.device)
+    encoded = counts_to_strings(flat, lengths)
+    return [RleObj(size=[rle.h, rle.w], counts=counts) for rle, counts in zip(rles, encoded, strict=True)]

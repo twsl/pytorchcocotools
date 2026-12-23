@@ -4,7 +4,7 @@ from torchvision import tv_tensors as tv
 from torchvision.transforms.v2 import functional as F  # noqa: N812
 
 
-@torch.compile(dynamic=True, mode="reduce-overhead")
+@torch.compile(dynamic=True, fullgraph=True, mode="reduce-overhead")
 def _bb_iou_core(dt_xyxy: Tensor, gt_xyxy: Tensor, iscrowd_t: Tensor | None) -> Tensor:
     """Compiled kernel for all-pairs bounding-box IoU.
 

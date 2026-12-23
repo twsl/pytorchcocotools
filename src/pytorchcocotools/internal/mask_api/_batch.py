@@ -40,7 +40,7 @@ def ragged_take(values: Tensor, lengths: Tensor, rows: Tensor) -> tuple[Tensor, 
     return values[segment_offsets(lengths)[rows][seg] + local], new_lengths
 
 
-def strings_to_counts(strings: list[bytes], device: torch.device | str | None = None) -> tuple[Tensor, Tensor]:
+def strings_to_counts(strings: list[bytes], device: torch.device | str | int | None = None) -> tuple[Tensor, Tensor]:
     """Decode compressed COCO RLE strings (LEB128-like, 6 bits/char) into ragged counts.
 
     Args:
@@ -96,8 +96,10 @@ def counts_to_strings(counts: Tensor, lengths: Tensor) -> list[bytes]:
     Returns:
         One compressed string per RLE.
     """
-    counts = counts.long()
-    lengths = lengths.to(device=counts.device, dtype=torch.long)
+    if counts.dtype != torch.long:
+        counts = counts.long()
+    if lengths.dtype != torch.long or lengths.device != counts.device:
+        lengths = lengths.to(device=counts.device, dtype=torch.long)
     if counts.numel() == 0:
         return [b""] * lengths.numel()
     seg = segment_ids(lengths)
@@ -109,7 +111,7 @@ def counts_to_strings(counts: Tensor, lengths: Tensor) -> list[bytes]:
     chunk = (x[:, None] >> shifts) & 0x1F
     rest = x[:, None] >> (shifts + 5)
     more = torch.where((chunk & 0x10) != 0, rest != -1, rest != 0)
-    active = torch.cat([torch.ones_like(more[:, :1]), torch.cumprod(more[:, :-1].long(), 1).bool()], 1)
+    active = torch.cat([torch.ones_like(more[:, :1]), more[:, :-1]], 1)
     chars = (chunk | (more.long() << 5)) + 48
 
     encoded = chars[active].to(torch.uint8).cpu().contiguous()
@@ -198,10 +200,10 @@ def polygons_to_counts(xy: Tensor, num_vertices: Tensor, h: Tensor, w: Tensor) -
 
     positions = torch.cat([x_px * h[poly_b] + y_px, hw])
     owners = torch.cat([poly_b, torch.arange(num_polys, device=device)])
-    big = int(hw.max()) + 1 if num_polys else 1
+    big = hw.max() + 1 if num_polys > 0 else hw.new_tensor(1)
     keys, multiplicity = torch.unique_consecutive(torch.sort(owners * big + positions).values, return_counts=True)
-    owners = keys // big
-    positions = keys % big
+    owners = torch.div(keys, big, rounding_mode="floor")
+    positions = torch.remainder(keys, big)
     # boundaries hit an even number of times cancel out; the h*w sentinel is always kept
     kept = ((multiplicity & 1) == 1) | (positions == hw[owners])
     return _diff_within(positions[kept], owners[kept], num_polys)
@@ -240,7 +242,7 @@ def union_counts(counts: Tensor, lengths: Tensor, group: Tensor, hw: Tensor) -> 
     starts, fg, owner = run_bounds(counts, lengths)
     fg &= counts > 0
     owner_group = group[owner[fg]]
-    big = int(hw.max()) + 2
+    big = hw.max() + 2 if hw.numel() > 0 else hw.new_tensor(2)
     keys = torch.cat([owner_group * big + starts[fg], owner_group * big + starts[fg] + counts[fg]])
     deltas = torch.cat([torch.ones_like(owner_group), -torch.ones_like(owner_group)])
     keys, order = torch.sort(keys)
@@ -248,14 +250,14 @@ def union_counts(counts: Tensor, lengths: Tensor, group: Tensor, hw: Tensor) -> 
     deltas = torch.zeros_like(keys).index_add_(0, inverse, deltas[order])
     # every group sums to zero, so a global prefix sum is already segmented
     state = torch.cumsum(deltas, 0) > 0
-    owners = keys // big
+    owners = torch.div(keys, big, rounding_mode="floor")
     prev_state = torch.cat([state.new_zeros(1), state[:-1]])
     prev_state[torch.cat([owners.new_ones(1).bool(), owners[1:] != owners[:-1]])] = False
     flip = state != prev_state
 
     # the h*w sentinel sorts after a boundary at h*w and is dropped when the last run is foreground
     bound_owner = torch.cat([owners[flip], torch.arange(num_groups, device=hw.device)])
-    bound_pos = torch.cat([(keys % big)[flip], hw])
+    bound_pos = torch.cat([torch.remainder(keys, big)[flip], hw])
     sentinel = torch.cat([flip[flip] & False, flip.new_ones(num_groups)])
     order = torch.argsort((bound_owner * big + bound_pos) * 2 + sentinel.long())
     bound_owner, bound_pos, sentinel = bound_owner[order], bound_pos[order], sentinel[order]
@@ -268,18 +270,19 @@ def rle_bboxes(counts: Tensor, lengths: Tensor, h: Tensor) -> Tensor:
     """Return inclusive ``[x0, y0, x1, y1]`` pixel boxes of ragged RLEs (empty masks give ``x1 < x0``)."""
     starts, fg, owner = run_bounds(counts, lengths)
     fg &= counts > 0
-    n = lengths.numel()
     s = starts[fg]
     e = s + counts[fg] - 1
     o = owner[fg]
     ho = h[o]
-    xs, xe = s // ho, e // ho
+    n = lengths.numel()
+    xs = torch.div(s, ho, rounding_mode="floor")
+    xe = torch.div(e, ho, rounding_mode="floor")
     spans = xs != xe
     ys = torch.where(spans, 0, s % ho)
     ye = torch.where(spans, ho - 1, e % ho)
     big = torch.iinfo(torch.long).max
     cols = [
-        s.new_full((n,), init).scatter_reduce_(0, o, val, reduce=reduce)
+        xs.new_full((n,), init).scatter_reduce_(0, o, val, reduce=reduce)
         for val, init, reduce in ((xs, big, "amin"), (ys, big, "amin"), (xe, -1, "amax"), (ye, -1, "amax"))
     ]
     return torch.stack(cols, 1)

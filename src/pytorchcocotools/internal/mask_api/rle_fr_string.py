@@ -4,6 +4,7 @@ import torch
 from torch import Tensor
 
 from pytorchcocotools.internal.entities import RLE, RLEs, TorchDevice
+from pytorchcocotools.internal.mask_api._batch import strings_to_counts
 
 _MAX_CACHEABLE_BYTES = 128
 
@@ -38,7 +39,8 @@ def _decode_counts_cached(s: bytes) -> tuple[int, ...]:
 
 def _decode_counts(s: bytes) -> tuple[int, ...]:
     if len(s) > _MAX_CACHEABLE_BYTES:
-        return _decode_counts_uncached(s)
+        counts, _ = strings_to_counts([s])
+        return tuple(counts.tolist())
     return _decode_counts_cached(s)
 
 
@@ -67,8 +69,10 @@ def rleFrString(  # noqa: N802
     """
     # Preserve odd-length count sequences, matching pycocotools.
 
-    grad = requires_grad if requires_grad else False
-    result = torch.tensor(_decode_counts(s), device=device, requires_grad=grad)  # TODO: Performance
+    if len(s) > _MAX_CACHEABLE_BYTES:
+        result, _ = strings_to_counts([s], device=device)
+    else:
+        result = torch.tensor(_decode_counts(s), device=device)
 
     # uneven number of values means we cant reshape
     # result = result.view(-1, 2)

@@ -56,15 +56,18 @@ def rleEncode(  # noqa: N802
 
     # Split into per-mask groups (positions are already in order within each group)
     split_sizes = counts_per_mask.tolist()
-    groups = torch.split(positions, split_sizes)
+    offsets = torch.cumsum(counts_per_mask, 0) - counts_per_mask
+    prev = torch.cat([positions.new_zeros(1), positions[:-1]])
+    non_empty = counts_per_mask > 0
+    prev[offsets[non_empty]] = 0
+    flat_diffs = positions - prev
+    groups = torch.split(flat_diffs, split_sizes)
 
-    zero = torch.zeros((1,), dtype=positions.dtype, device=mask.device)
+    empty_cnts = torch.tensor([hw], dtype=torch.long, device=mask.device)
     rles = []
     for i in range(n):
         if split_sizes[i] == 0:
-            rles.append(RLE(h, w, torch.tensor([hw], dtype=torch.long, device=mask.device)))
+            rles.append(RLE(h, w, empty_cnts.clone()))
         else:
-            values = groups[i]
-            diff = torch.diff(values, prepend=zero, dim=0)
-            rles.append(RLE(h, w, diff))
+            rles.append(RLE(h, w, groups[i]))
     return RLEs(rles)
